@@ -21,3 +21,5 @@ browser-snapshots/
 .DS_Store
 Thumbs.db
 *.log
+# 本机 org.json 桩（仅用于本机类型检查，不进仓库）
+.stubcheck/

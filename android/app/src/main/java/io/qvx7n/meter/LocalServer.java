@@ -22,9 +22,11 @@ import java.util.Map;
 /**
  * 只监听 127.0.0.1 的迷你 HTTP 服务。
  *
- * 存在的意义：让现有 Web 面板（public/index.html + app.js + style.css）**一行不改**就能在
- * WebView 里跑起来 —— 它调用的 /api/xxx 接口由这里按同样的形状应答。
- * 没有用任何第三方 HTTP 库，纯 ServerSocket。
+ * 存在的意义：让现有 Web 面板（assets/public）一行不改地在 WebView 里跑 ——
+ * app.js 调用的 /api/* 全部由这里按 PC 版同样的形状应答。
+ *
+ * 线程模型：HTTP 线程只做「解析请求 → 投递到主线程 → 等结果 → 写响应」。
+ * Core 的状态只在主线程改，避免两边并发读写 JSON。
  */
 public final class LocalServer {
 
@@ -34,7 +36,6 @@ public final class LocalServer {
     private final Context app;
     private final Core core;
     private ServerSocket socket;
-    private Thread acceptThread;
 
     LocalServer(Context app, Core core) {
         this.app = app;
@@ -42,30 +43,29 @@ public final class LocalServer {
     }
 
     public void start() throws IOException {
-        // 只绑回环地址：手机浏览器能看，同一个 WiFi 下的别人看不到
         socket = new ServerSocket(PORT, 16, InetAddress.getByName("127.0.0.1"));
-        acceptThread = new Thread(new Runnable() {
+        Thread t = new Thread(new Runnable() {
             @Override
             public void run() {
                 acceptLoop();
             }
         }, "qvx7n-http");
-        acceptThread.setDaemon(true);
-        acceptThread.start();
+        t.setDaemon(true);
+        t.start();
     }
 
     private void acceptLoop() {
         while (!socket.isClosed()) {
             try {
                 final Socket conn = socket.accept();
-                Thread t = new Thread(new Runnable() {
+                Thread h = new Thread(new Runnable() {
                     @Override
                     public void run() {
                         handle(conn);
                     }
                 }, "qvx7n-conn");
-                t.setDaemon(true);
-                t.start();
+                h.setDaemon(true);
+                h.start();
             } catch (IOException e) {
                 if (!socket.isClosed()) {
                     Log.w(TAG, "accept 失败: " + e.getMessage());
@@ -74,7 +74,7 @@ public final class LocalServer {
         }
     }
 
-    // ------------------------------------------------------------------ 请求
+    // ------------------------------------------------------------------ 处理
 
     private void handle(Socket conn) {
         try {
@@ -145,20 +145,15 @@ public final class LocalServer {
         }
     }
 
-    /** 读到空行（\r\n\r\n）为止，返回请求头全文 */
+    /** 读到 \r\n\r\n 为止 */
     private String readHead(InputStream in) throws IOException {
         ByteArrayOutputStream buf = new ByteArrayOutputStream();
         int b;
         int state = 0;
         while ((b = in.read()) >= 0) {
             buf.write(b);
-            // 匹配 \r\n\r\n
             if (b == '\r') {
-                if (state == 0 || state == 2) {
-                    state++;
-                } else {
-                    state = 0;
-                }
+                state = (state == 0 || state == 2) ? state + 1 : 0;
             } else if (b == '\n') {
                 if (state == 1) {
                     state = 2;
@@ -179,97 +174,288 @@ public final class LocalServer {
 
     // -------------------------------------------------------------------- API
 
+    /** 在主线程执行 work，把返回的 JSON 文本写回；超时保护 30 秒 */
+    private void onMain(Socket conn, MainWork work) {
+        final Object lock = new Object();
+        final String[] holder = new String[1];
+        core.runOnMain(new Runnable() {
+            @Override
+            public void run() {
+                synchronized (lock) {
+                    holder[0] = work.run();
+                    lock.notifyAll();
+                }
+            }
+        });
+        synchronized (lock) {
+            long deadline = System.currentTimeMillis() + 30_000L;
+            while (holder[0] == null && System.currentTimeMillis() < deadline) {
+                try {
+                    lock.wait(Math.max(1, deadline - System.currentTimeMillis()));
+                } catch (InterruptedException e) {
+                    break;
+                }
+            }
+        }
+        try {
+            writeResponse(conn, "200 OK", "application/json; charset=utf-8",
+                    (holder[0] == null ? "{}" : holder[0]).getBytes(StandardCharsets.UTF_8));
+        } catch (IOException ignored) {
+        }
+    }
+
+    private interface MainWork {
+        String run();
+    }
+
     private void handleApi(Socket conn, String method, String path, String query, String body)
             throws IOException {
-        String json;
-        switch (path) {
-            case "/api/state":
-                json = stateJson();
-                break;
-            case "/api/history":
-                json = "[]";
-                break;
-            case "/api/series":
-                json = "[]";
-                break;
-            case "/api/refresh":
-            case "/api/auto":
-            case "/api/schedule":
-            case "/api/recharge":
-                // 第 1 步：写接口先回 echo，确认 POST + body 通路打通
-                json = "{\"scaffold\":true,\"echo\":\"" + escape(body) + "\"}";
-                break;
-            default:
-                writeResponse(conn, "404 Not Found", "application/json; charset=utf-8",
-                        "{\"error\":\"no such api\"}".getBytes(StandardCharsets.UTF_8));
-                return;
+        if (path.equals("/api/state")) {
+            onMain(conn, new MainWork() {
+                @Override
+                public String run() {
+                    return core.buildState().toString();
+                }
+            });
+            return;
         }
-        writeResponse(conn, "200 OK", "application/json; charset=utf-8",
-                json.getBytes(StandardCharsets.UTF_8));
+        if (path.equals("/api/history")) {
+            final int hours = parseHours(query, 72);
+            onMain(conn, new MainWork() {
+                @Override
+                public String run() {
+                    return core.history(hours, 300).toString();
+                }
+            });
+            return;
+        }
+        if (path.equals("/api/series")) {
+            final String key = param(query, "key");
+            final int hours = parseHours(query, 168);
+            onMain(conn, new MainWork() {
+                @Override
+                public String run() {
+                    JSONArray a = core.seriesOf(key, hours);
+                    return a == null ? "{\"error\":\"未知表计\"}" : a.toString();
+                }
+            });
+            return;
+        }
+        if (path.equals("/api/refresh") && method.equals("POST")) {
+            // 采集是异步的：触发后等 refreshing 落回 false，再回最新状态。
+            // 不能在 HTTP 线程上直接轮询 Core 以外的共享可变对象——refreshing 是 volatile，安全。
+            core.refreshAll("manual");
+            long deadline = System.currentTimeMillis() + 45_000L;
+            while (core.refreshing && System.currentTimeMillis() < deadline) {
+                try {
+                    Thread.sleep(200);
+                } catch (InterruptedException e) {
+                    break;
+                }
+            }
+            onMain(conn, new MainWork() {
+                @Override
+                public String run() {
+                    return core.buildState().toString();
+                }
+            });
+            return;
+        }
+        if (path.equals("/api/auto") && method.equals("POST")) {
+            final JSONObject b = parse(body);
+            onMain(conn, new MainWork() {
+                @Override
+                public String run() {
+                    if (b == null || !b.has("enabled") || !(b.opt("enabled") instanceof Boolean)) {
+                        return "{\"error\":\"enabled 必须是布尔值\"}";
+                    }
+                    core.setAutoEnabled(b.getBoolean("enabled"));
+                    return core.buildState().toString();
+                }
+            });
+            return;
+        }
+        if (path.equals("/api/schedule") && method.equals("POST")) {
+            final JSONObject b = parse(body);
+            onMain(conn, new MainWork() {
+                @Override
+                public String run() {
+                    return applySchedule(b);
+                }
+            });
+            return;
+        }
+        if (path.equals("/api/recharge") && method.equals("POST")) {
+            final JSONObject b = parse(body);
+            onMain(conn, new MainWork() {
+                @Override
+                public String run() {
+                    return applyRecharge(b);
+                }
+            });
+            return;
+        }
+        writeResponse(conn, "404 Not Found", "application/json; charset=utf-8",
+                "{\"error\":\"no such api\"}".getBytes(StandardCharsets.UTF_8));
     }
 
-    /**
-     * 面板要的状态。第 1 步只给最小但形状正确的骨架，保证前端不报错、能渲染空态。
-     * 后续步骤把 meters / usage / jumps / schedule 真实内容填进来。
-     */
-    private String stateJson() {
+    private String applySchedule(JSONObject b) {
         try {
-            JSONObject root = new JSONObject();
-            root.put("now", System.currentTimeMillis());
-            root.put("lastRefreshAt", JSONObject.NULL);
-            root.put("lastRefreshError", JSONObject.NULL);
-            root.put("meters", new JSONArray());
-
-            JSONObject counts = new JSONObject();
-            counts.put("workday", 0);
-            counts.put("offday", 0);
-
-            JSONObject auto = new JSONObject();
-            auto.put("enabled", false);
-            auto.put("nextRunAt", JSONObject.NULL);
-            auto.put("todayIsWorkday", true);
-            auto.put("todaySlots", new JSONArray());
-            auto.put("counts", counts);
-            root.put("auto", auto);
-
-            JSONObject overridden = new JSONObject();
-            overridden.put("workday", false);
-            overridden.put("offday", false);
-
-            JSONObject defaults = new JSONObject();
-            defaults.put("workday", new JSONArray());
-            defaults.put("offday", new JSONArray());
-
-            JSONObject schedule = new JSONObject();
-            schedule.put("workdaySlots", new JSONArray());
-            schedule.put("offdaySlots", new JSONArray());
-            schedule.put("counts", counts);
-            schedule.put("todayIsWorkday", true);
-            schedule.put("todaySlots", new JSONArray());
-            schedule.put("overridden", overridden);
-            schedule.put("defaults", defaults);
-            root.put("schedule", schedule);
-
-            return root.toString();
+            if (b == null) {
+                return "{\"error\":\"请求体不是合法 JSON\"}";
+            }
+            if ("reset".equals(b.optString("action"))) {
+                core.setScheduleOverride("workday", null);
+                core.setScheduleOverride("offday", null);
+                Log.i(TAG, "查询计划已恢复默认");
+                return core.buildState().toString();
+            }
+            for (String kind : new String[]{"workday", "offday"}) {
+                if (!b.has(kind)) {
+                    continue;
+                }
+                Object raw = b.get(kind);
+                if (!(raw instanceof JSONArray)) {
+                    return "{\"error\":\"" + kind + " 必须是分钟数数组\"}";
+                }
+                JSONArray src = (JSONArray) raw;
+                JSONArray list = new JSONArray();
+                java.util.Set<Integer> seen = new java.util.HashSet<>();
+                for (int i = 0; i < src.length(); i++) {
+                    double d = src.optDouble(i, Double.NaN);
+                    if (Double.isNaN(d)) {
+                        return "{\"error\":\"" + kind + " 含非法时刻\"}";
+                    }
+                    int v = (int) Math.round(d);
+                    if (v < 0 || v > 1439) {
+                        return "{\"error\":\"" + kind + " 含非法时刻: " + v + "\"}";
+                    }
+                    if (seen.add(v)) {
+                        list.put(v);
+                    }
+                }
+                java.util.List<Integer> sorted = new java.util.ArrayList<>(seen);
+                java.util.Collections.sort(sorted);
+                JSONArray clean = new JSONArray();
+                for (int v : sorted) {
+                    clean.put(v);
+                }
+                core.setScheduleOverride(kind, clean);
+            }
+            return core.buildState().toString();
         } catch (Exception e) {
-            Log.e(TAG, "组装状态失败", e);
-            return "{}";
+            return "{\"error\":\"" + safe(e.getMessage()) + "\"}";
         }
     }
 
-    private static String escape(String s) {
+    private String applyRecharge(JSONObject b) {
+        try {
+            if (b == null) {
+                return "{\"error\":\"请求体不是合法 JSON\"}";
+            }
+            String key = b.optString("key", null);
+            long ts = (long) b.optDouble("ts", 0);
+            if (key == null || !core.hasMeterKey(key)) {
+                return "{\"error\":\"未知表计: " + safe(key) + "\"}";
+            }
+            if (ts <= 0) {
+                return "{\"error\":\"缺少断点时间 ts\"}";
+            }
+            if (core.findJump(key, ts) == null) {
+                return "{\"error\":\"该时间点不是余量上升断点，拒绝写入\"}";
+            }
+            String id = Core.rechargeId(key, ts);
+            Object amt = b.opt("amountYuan");
+            double amount = amt instanceof Number ? ((Number) amt).doubleValue() : Double.NaN;
+            if (amt == null || amt == JSONObject.NULL || !(amount > 0)) {
+                core.clearRecharge(id);
+                return core.buildState().toString();
+            }
+            core.recordRecharge(id, amount);
+            Log.i(TAG, "补录充值: " + id + " = " + amount + " 元");
+            return core.buildState().toString();
+        } catch (Exception e) {
+            return "{\"error\":\"" + safe(e.getMessage()) + "\"}";
+        }
+    }
+
+    private static JSONObject parse(String body) {
+        if (body == null || body.trim().isEmpty()) {
+            return new JSONObject();
+        }
+        try {
+            return new JSONObject(body);
+        } catch (Exception e) {
+            return null;
+        }
+    }
+
+    private static String safe(String s) {
         if (s == null) {
             return "";
         }
-        return s.replace("\\", "\\\\").replace("\"", "\\\"")
-                .replace("\n", "\\n").replace("\r", "");
+        StringBuilder out = new StringBuilder(s.length() + 8);
+        for (int i = 0; i < s.length(); i++) {
+            char c = s.charAt(i);
+            switch (c) {
+                case '\\':
+                    out.append("\\\\");
+                    break;
+                case '"':
+                    out.append("\\\"");
+                    break;
+                case '\n':
+                    out.append("\\n");
+                    break;
+                case '\r':
+                    out.append("\\r");
+                    break;
+                case '\t':
+                    out.append("\\t");
+                    break;
+                default:
+                    // 控制字符必须转义，否则整个响应体不是合法 JSON
+                    if (c < 0x20) {
+                        out.append(String.format("\\u%04x", (int) c));
+                    } else {
+                        out.append(c);
+                    }
+            }
+        }
+        return out.toString();
+    }
+
+    private static String param(String query, String name) {
+        for (String kv : query.split("&")) {
+            int e = kv.indexOf('=');
+            if (e > 0 && kv.substring(0, e).equals(name)) {
+                try {
+                    return java.net.URLDecoder.decode(kv.substring(e + 1), "UTF-8");
+                } catch (Exception ex) {
+                    return kv.substring(e + 1);
+                }
+            }
+        }
+        return null;
+    }
+
+    private static int parseHours(String query, int fallback) {
+        String v = param(query, "hours");
+        if (v == null) {
+            return fallback;
+        }
+        try {
+            int n = Integer.parseInt(v);
+            return n > 0 ? n : fallback;
+        } catch (NumberFormatException e) {
+            return fallback;
+        }
     }
 
     // -------------------------------------------------------------- 静态资源
 
     private void serveAsset(Socket conn, String path) throws IOException {
-        String name = path.equals("/") ? "index.html" : path.substring(1);
-        // 防目录穿越
+        String name = path.equals("/") ? "index.html" : decode(path.substring(1));
         if (name.contains("..")) {
             writeResponse(conn, "403 Forbidden", "text/plain; charset=utf-8",
                     "forbidden".getBytes(StandardCharsets.UTF_8));
@@ -292,6 +478,14 @@ public final class LocalServer {
             return;
         }
         writeResponse(conn, "200 OK", contentType(name), data);
+    }
+
+    private static String decode(String s) {
+        try {
+            return java.net.URLDecoder.decode(s, "UTF-8");
+        } catch (Exception e) {
+            return s;
+        }
     }
 
     private static String contentType(String name) {

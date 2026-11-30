@@ -11,8 +11,11 @@ import android.os.PowerManager;
 import android.provider.Settings;
 import android.util.Log;
 import android.view.ViewGroup;
+import android.webkit.WebResourceError;
+import android.webkit.WebResourceRequest;
 import android.webkit.WebSettings;
 import android.webkit.WebView;
+import android.webkit.WebViewClient;
 
 /**
  * 只有一件事：把本地面板装进 WebView。
@@ -53,6 +56,38 @@ public class MainActivity extends Activity {
         s.setUseWideViewPort(true);
         s.setBuiltInZoomControls(false);
         WebView.setWebContentsDebuggingEnabled(true);
+
+        // 本地服务偶发没就绪时，WebView 会显示 Android 默认错误页并停在那里。
+        // 拦截主帧加载错误：重试几次，仍失败就换系统浏览器兜底，别把用户关在错误页里。
+        web.setWebViewClient(new WebViewClient() {
+            private int retries = 0;
+
+            @Override
+            public void onReceivedError(WebView view, WebResourceRequest request,
+                                         WebResourceError error) {
+                if (!request.isForMainFrame()) {
+                    return; // 子资源（图片等）失败不触发整页重试
+                }
+                if (retries < 3) {
+                    retries++;
+                    android.util.Log.w(TAG, "面板加载失败，第 " + retries + " 次重试: "
+                            + error.getDescription());
+                    web.postDelayed(new Runnable() {
+                        @Override
+                        public void run() {
+                            web.loadUrl(core.panelUrl());
+                        }
+                    }, 800L);
+                    return;
+                }
+                try {
+                    // WebViewClient 不是 Activity，startActivity 必须显式指定外层实例
+                    MainActivity.this.startActivity(
+                            new Intent(Intent.ACTION_VIEW, Uri.parse(core.panelUrl())));
+                } catch (Exception ignored) {
+                }
+            }
+        });
 
         setContentView(web, new ViewGroup.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
