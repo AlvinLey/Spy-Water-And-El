@@ -72,7 +72,10 @@ public final class Fetcher {
                 return base;
             }
             JSONObject parsed = parseMeterPage(meter.optString("kind", "electricity"), html);
-            for (String k : parsed.keySet()) {
+            // 注意：安卓的 org.json 没有 keySet()，只有 keys()（Iterator<String>）和 names()
+            java.util.Iterator<String> it = parsed.keys();
+            while (it.hasNext()) {
+                String k = it.next();
                 base.put(k, parsed.get(k));
             }
             return base;

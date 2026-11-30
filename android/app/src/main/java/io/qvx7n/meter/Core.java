@@ -344,8 +344,8 @@ public final class Core {
                     detail.append(' ').append(r.getString("label")).append("=失败(").append(r.optString("error", "")).append(')');
                 }
             }
-            Log.i(TAG, "采集完成(" + reason + "): " + okCount + "/" + results.length + detail);
-            if (okCount < results.length) {
+            Log.i(TAG, "采集完成(" + reason + "): " + okCount + "/" + results.length() + detail);
+            if (okCount < results.length()) {
                 // 全部失败时把最后一条错误顶到全局，界面 meta 行要显示它（同 PC 版）
                 for (int i = results.length() - 1; i >= 0; i--) {
                     JSONObject r = results.getJSONObject(i);
