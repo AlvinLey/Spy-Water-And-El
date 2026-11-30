@@ -1,0 +1,77 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>SpyWE</title>
+<link rel="stylesheet" href="/style.css" />
+</head>
+<body>
+<header class="topbar">
+  <div class="brand">
+    <span class="dot"></span>
+    <h1>水电余量监控</h1>
+  </div>
+  <div class="topbar-right">
+    <div class="tick" id="tick">
+      <span class="tick-label">下次查询</span>
+      <span class="tick-value" id="nextTime">--:--</span>
+      <span class="tick-sub" id="countdown"></span>
+    </div>
+    <label class="toggle" id="autoToggleWrap" title="开启后按计划自动查询；关闭则只在手动刷新时查询">
+      <input type="checkbox" id="autoToggle" />
+      <span class="track"><span class="knob"></span></span>
+      <span class="toggle-text">自动查询</span>
+    </label>
+    <button class="btn" id="refreshBtn" type="button">立即刷新</button>
+  </div>
+</header>
+
+<main>
+  <div class="meta" id="meta">正在加载…</div>
+  <div class="plan" id="plan"></div>
+  <section class="grid" id="grid"></section>
+
+  <section class="usage">
+    <div class="usage-head">
+      <h2>当天累计用量</h2>
+      <span class="usage-note">曲线从今天 00:00 起算；点击折线中间的线段查看该区间用量，再点一次取消</span>
+    </div>
+    <div class="grid" id="usageGrid"></div>
+  </section>
+
+  <section class="history">
+    <h2>采集记录</h2>
+    <div class="table-wrap">
+      <table id="historyTable">
+        <thead>
+          <tr>
+            <th>时间</th>
+            <th>表计</th>
+            <th class="num">剩余金额</th>
+            <th class="num">剩余量</th>
+            <th class="num">单价</th>
+            <th>状态</th>
+          </tr>
+        </thead>
+        <tbody></tbody>
+      </table>
+    </div>
+  </section>
+
+  <section class="qrs" id="qrs"></section>
+</main>
+
+<footer class="foot">
+  <span>数据来源：辰域智控充值中心页面（支付宝环境读取）</span>
+  <span id="buildInfo"></span>
+</footer>
+
+<div class="lightbox" id="lightbox" hidden>
+  <img id="lightboxImg" alt="二维码" />
+  <p>用支付宝扫一扫可直接查看</p>
+</div>
+
+<script src="/app.js"></script>
+</body>
+</html>

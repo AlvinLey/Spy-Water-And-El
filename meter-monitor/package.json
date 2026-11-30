@@ -1,0 +1,16 @@
+{
+  "name": "meter-monitor",
+  "version": "1.0.0",
+  "private": true,
+  "description": "水电余量监控：每小时自动读取电表/水表剩余金额，提供 Web 面板",
+  "main": "server.js",
+  "scripts": {
+    "start": "node server.js",
+    "once": "node server.js --once",
+    "test:schedule": "node test-schedule.js",
+    "test:recharge": "node test-recharge.js prepare"
+  },
+  "engines": {
+    "node": ">=14"
+  }
+}

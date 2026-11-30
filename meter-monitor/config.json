@@ -1,0 +1,46 @@
+{
+  "port": 8770,
+  "host": "127.0.0.1",
+  "autoOpenBrowser": true,
+  "historyLimit": 3000,
+  "requestTimeoutMs": 20000,
+  "alipayUserAgent": "Mozilla/5.0 (iPhone; CPU iPhone OS 16_6 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Mobile/15E148 Ariver/1.1.0 AliApp(AP/10.5.0) Nebula AlipayClient/10.5.0",
+  "schedule": {
+    "workdays": [1, 2, 3, 4, 5],
+    "workday": {
+      "everyMinutes": [
+        { "from": "07:00", "to": "09:30", "step": 30 },
+        { "from": "19:00", "to": "24:00", "step": 60 }
+      ],
+      "at": ["12:00", "13:00", "18:30"]
+    },
+    "offday": {
+      "everyMinutes": [
+        { "from": "00:00", "to": "23:00", "step": 60 }
+      ],
+      "at": []
+    }
+  },
+  "meters": [
+    {
+      "key": "power",
+      "label": "电费",
+      "kind": "electricity",
+      "account": "缪家宅53-104",
+      "qrImage": "qr-power.jpg",
+      "url": "http://www.wap.cnyiot.com/nat/nat.aspx?id=CzyPCoIUDGHGfzcBFU29VA%3D%3D&by=ali",
+      "warnAmount": 30,
+      "dangerAmount": 10
+    },
+    {
+      "key": "water",
+      "label": "水费",
+      "kind": "water",
+      "account": "缪家宅53-104",
+      "qrImage": "qr-water.jpg",
+      "url": "http://www.wap.cnyiot.com/nat/nat.aspx?id=JRNop%2F9PW94pjZPniuaq8g%3D%3D&by=ali",
+      "warnAmount": 30,
+      "dangerAmount": 10
+    }
+  ]
+}

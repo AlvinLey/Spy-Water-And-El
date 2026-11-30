@@ -1,0 +1,37 @@
+plugins {
+    id 'com.android.application'
+}
+
+android {
+    namespace 'io.qvx7n.meter'
+    compileSdk 34
+
+    defaultConfig {
+        applicationId 'io.qvx7n.meter'
+        // 手机是 Android 13（API 33）。minSdk 26 让我们可以直接用 java.time，
+        // 不需要开 core library desugaring。
+        minSdk 26
+        targetSdk 34
+        versionCode 1
+        versionName '1.0'
+    }
+
+    buildTypes {
+        debug {
+            // 侧载安装用 debug apk 最省事：自带 debug 签名，不需要 keystore
+            debuggable true
+        }
+        release {
+            minifyEnabled false
+        }
+    }
+
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_17
+        targetCompatibility JavaVersion.VERSION_17
+    }
+
+    // 不需要任何第三方依赖。如果这条被破坏，先想想能不能用系统 API 顶上。
+    // 产物名保持默认（app-debug.apk），不在这里改名 —— 改名要用已废弃的
+    // legacy Variant API，是构建失败的常见来源，CI 里用通配路径取即可。
+}

@@ -1,0 +1,23 @@
+# 运行期数据，不进仓库（含表号、住址、二维码）
+meter-monitor/data/
+meter-monitor/.stest/
+meter-monitor/.rtest/
+meter-monitor/.vtest/
+
+# Node
+node_modules/
+
+# Android 构建产物
+android/.gradle/
+android/build/
+android/app/build/
+android/local.properties
+*.apk
+*.aab
+
+# 工具与临时
+qrdump/
+browser-snapshots/
+.DS_Store
+Thumbs.db
+*.log
