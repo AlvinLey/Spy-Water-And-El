@@ -13,5 +13,5 @@ dependencyResolutionManagement {
     }
 }
 
-rootProject.name = 'QVX-7N'
+rootProject.name = 'SpyWE'
 include ':app'

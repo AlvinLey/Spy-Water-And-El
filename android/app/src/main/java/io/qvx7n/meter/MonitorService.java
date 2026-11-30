@@ -85,7 +85,7 @@ public class MonitorService extends Service {
     private Notification buildNotification(String line) {
         // 用系统自带图标，避免为了一个通知图标再引资源文件
         return new Notification.Builder(this, CHANNEL_ID)
-                .setContentTitle("QVX-7N")
+                .setContentTitle("SpyWE")
                 .setContentText(line)
                 .setSmallIcon(android.R.drawable.stat_notify_sync)
                 .setOngoing(true)

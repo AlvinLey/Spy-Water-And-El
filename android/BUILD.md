@@ -1,4 +1,4 @@
-# QVX-7N · 安卓版构建说明
+# SpyWE · 安卓版构建说明
 
 ## 这个目录是什么
 
@@ -39,7 +39,7 @@
 - [ ] 余额告警通知
 - [ ] 手机竖屏适配（现在面板按桌面宽度排版）
 
-**第 1 步装上去你会看到**：App 能启动、通知栏有常驻的「QVX-7N 已运行 N 分钟」、面板能打开，但里面是**空态**（没有表、没有曲线）。这是预期的——它验证的是构建链路和前后台通路，不是业务。
+**第 1 步装上去你会看到**：App 能启动、通知栏有常驻的「SpyWE 已运行 N 分钟」、面板能打开，但里面是**空态**（没有表、没有曲线）。这是预期的——它验证的是构建链路和前后台通路，不是业务。
 
 ## 怎么出 apk（GitHub Actions）
 
@@ -53,7 +53,7 @@
 cd /d "D:\Spy Syetem"
 git init
 git add .
-git commit -m "QVX-7N android scaffold"
+git commit -m "SpyWE android scaffold"
 git branch -M main
 git remote add origin https://github.com/你的用户名/你的仓库名.git
 git push -u origin main
@@ -79,11 +79,11 @@ GitHub 网页也能上传，全程不碰命令行：
 
 推送后进仓库的 **Actions** 标签，`build-apk` 会自动跑（约 3–6 分钟，首次要下 Gradle 和 AGP 会慢一些）。
 
-成功标志：绿色对勾 → 点进这次运行 → 页面底部 **Artifacts** → `qvx7n-debug-apk`。
+成功标志：绿色对勾 → 点进这次运行 → 页面底部 **Artifacts** → `spywe-debug-apk`。
 
 ### 3. 装到手机
 
-下载 artifact 的 zip，解压出 `qvx7n-debug.apk`，传到手机点安装。
+下载 artifact 的 zip，解压出 `app-debug.apk`，传到手机点安装。
 需要允许「安装未知来源应用」。
 
 ### 如果构建失败
@@ -94,7 +94,7 @@ GitHub 网页也能上传，全程不碰命令行：
 
 权限给不足，服务会被系统掐掉。这些**没有 API 能替你点**：
 
-1. **允许自启动**（小米：设置→应用→QVX-7N→自启动；OPPO/vivo/华为各有类似开关）
+1. **允许自启动**（小米：设置→应用→SpyWE→自启动；OPPO/vivo/华为各有类似开关）
 2. **电池优化白名单**（App 首次启动会弹框引导，选「允许」）
 3. **最近任务里锁定**（多任务界面下拉或长按图标锁定，防一键清理）
 
