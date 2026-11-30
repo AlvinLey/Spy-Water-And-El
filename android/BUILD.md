@@ -90,16 +90,32 @@ GitHub 网页也能上传，全程不碰命令行：
 
 把 Actions 里失败那一步的日志（红色那几行）贴给我，我改。
 
-**关于本机能验证到什么程度**（这条很重要，决定了要不要反复推）：
+### 本机自检：`android\check.bat`
 
-| 检查 | 本机能做吗 | 说明 |
-|---|---|---|
-| Java 语法、括号/语句结构 | ✅ 能 | 用本机 JDK 8 的 `javac` 直接编，零环境改动 |
-| 自己类之间的方法/字段引用是否对得上 | ✅ 能 | 脚本逐个比对调用点与声明 |
-| `org.json` 的类型与受检异常 | ✅ 能 | 用 `.stubcheck/` 里按 Android 签名写的桩（classpath 方式）验证 |
-| **Android 平台 API 是否存在、签名是否对** | ❌ **不能** | 没有 android.jar。例如 `JSONArray.length`（漏括号）、`JSONObject.keySet`（安卓没有）这两个真实错误，本机查不出，只能靠 CI |
+本机没有装 Android SDK，但已经下载了**真正的 `android.jar`（API 34）** 放在 `.tools/`（不进仓库）。
+`check.bat` 用它做**与 CI 同等严格的真实编译**：
 
-所以：**纯逻辑错误我可以本机清干净，Android API 用法错误只能等 CI 报。** 一次构建约 15 秒，比对着一份一份猜要快。
+```cmd
+cd /d "D:\Spy Syetem\android"
+check.bat            :: 退出码 0 = 编译通过
+```
+
+它强制校验的东西和 CI 完全一致：
+
+- Android API 是否存在（例如 `JSONObject.keySet()` 在安卓就没有）
+- 方法签名是否正确（例如 `JSONArray.length` 是方法不是属性）
+- **受检异常是否都被捕获**（例如 `getBoolean()` 抛 `JSONException`）
+
+> 这比自己手写 `org.json` 桩可靠得多。之前用桩时，我在桩里误加了安卓不存在的 `keySet()`，
+> 结果本机报「通过」而 CI 报错——桩永远只能验证它自己写了什么。
+>
+> `.tools/android.jar` 若被清理，重新获取方式：下载
+> `https://dl.google.com/android/repository/platform-34-ext7_r03.zip`（60MB）解压，
+> 把 `android-34/android.jar` 放到 `.tools/platform-34/android-34/`。
+
+**仍然验不到的**：资源编译（`aapt2`）、清单合并、签名。这三项需要 build-tools，只有 CI 能做。
+好消息是最新一轮 CI 已经跑过了 `processDebugResources` 和 `validateSigningDebug`（资源与图标都有效），
+失败只停在 Java 编译。
 
 ## 手机上还要手动做的三件事
 

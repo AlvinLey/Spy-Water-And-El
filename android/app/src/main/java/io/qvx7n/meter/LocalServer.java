@@ -266,11 +266,16 @@ public final class LocalServer {
             onMain(conn, new MainWork() {
                 @Override
                 public String run() {
-                    if (b == null || !b.has("enabled") || !(b.opt("enabled") instanceof Boolean)) {
-                        return "{\"error\":\"enabled 必须是布尔值\"}";
+                    // getBoolean 抛受检的 JSONException，MainWork.run() 不声明抛出，必须自己兜住
+                    try {
+                        if (b == null || !b.has("enabled") || !(b.opt("enabled") instanceof Boolean)) {
+                            return "{\"error\":\"enabled 必须是布尔值\"}";
+                        }
+                        core.setAutoEnabled(b.getBoolean("enabled"));
+                        return core.buildState().toString();
+                    } catch (Exception e) {
+                        return "{\"error\":\"" + safe(e.getMessage()) + "\"}";
                     }
-                    core.setAutoEnabled(b.getBoolean("enabled"));
-                    return core.buildState().toString();
                 }
             });
             return;

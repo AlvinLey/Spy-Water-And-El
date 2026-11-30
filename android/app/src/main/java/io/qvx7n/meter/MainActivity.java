@@ -129,6 +129,9 @@ public class MainActivity extends Activity {
     }
 
     @Override
+    @SuppressWarnings("deprecation") // onBackPressed 在 API 33+ 被标记过时，但各版本行为一致，
+                                     // 且 WebView 返回键需要它；改用 OnBackInvokedCallback 会让
+                                     // 最低版本分支变复杂，收益不值。
     public void onBackPressed() {
         if (web != null && web.canGoBack()) {
             web.goBack();

@@ -15,11 +15,12 @@ android/local.properties
 *.apk
 *.aab
 
+# æœ¬æœºçœŸå® android.jarï¼ˆandroid/check.bat ç”¨ï¼Œçº¦ 25MBï¼Œä¸è¿›ä»“åº“ï¼‰
+.tools/
+
 # å·¥å…·ä¸ä¸´æ—¶
 qrdump/
 browser-snapshots/
 .DS_Store
 Thumbs.db
 *.log
-# ±¾»ú org.json ×®£¨½öÓÃÓÚ±¾»úÀàĞÍ¼ì²é£¬²»½ø²Ö¿â£©
-.stubcheck/
