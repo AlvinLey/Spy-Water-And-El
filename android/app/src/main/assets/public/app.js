@@ -660,69 +660,179 @@ function slotsOfKind(kind) {
   return list.map(function (x) { return x.min; });
 }
 
-/* --------------------------------------------------------- 每日用量表 */
+/* ------------------------------------------------- 近两周每日用量柱状图 */
 
 /**
- * 把两块表的 daily 按日期合并成一张表。
- * 只统计「可测区间」的用量：充值的当天如果补录了，反推出的用量已计入；
- * 没补录的那一段测不出来，只能标注，不能让数字看起来像"那天用得少"。
+ * 每日用量柱状图。口径与「当天累计」一致：柱子高度 = 当天所有可测区间的用量之和。
+ * 有未补录断点的那天画斜纹柱（实际用量比柱子高），没有可测数据的那天只画底座刻度，
+ * 这样一眼能区分「那天用了 0」和「那天没采到数据」。
  */
-function renderDaily() {
-  var section = $('dailySection');
-  var tbody = document.querySelector('#dailyTable tbody');
-  if (!section || !tbody) return;
+function buildDailyBarChart(uid, m) {
+  var days = m.daily || [];
+  if (!days.length) return '';
 
-  var meters = (state && state.meters) || [];
-  var byDate = {};   // date -> { cells: {key: row}, }
-  var order = [];
+  var digits = m.kind === 'water' ? 3 : 2;
+  var unit = m.qtyUnit || '';
+  var color = m.kind === 'water' ? '#2f9bff' : '#f5a623';
 
-  meters.forEach(function (m) {
-    (m.daily || []).forEach(function (d) {
-      var date = d.date;
-      if (!date) return;
-      if (!byDate[date]) {
-        byDate[date] = { date: date, cells: {}, pending: 0, recovered: 0 };
-        order.push(date);
+  var innerW = CHART_W - CHART_PAD.l - CHART_PAD.r;
+  var innerH = CHART_H - CHART_PAD.t - CHART_PAD.b;
+  var baseY = CHART_H - CHART_PAD.b;
+
+  var vmax = 0;
+  days.forEach(function (d) { if (d.usage > vmax) vmax = d.usage; });
+  if (!(vmax > 0)) vmax = 1;
+
+  // 纵轴：在 3~5 格里挑一个让柱子尽量占满高度的（避免最大值 2.11 却把顶画到 3.0）
+  var step = niceStep(vmax / 3);
+  var top = step * Math.ceil(vmax / step);
+  for (var gc = 4; gc <= 5; gc++) {
+    var s2 = niceStep(vmax / gc);
+    var t2 = s2 * Math.ceil(vmax / s2);
+    if (t2 > 0 && (!(top > 0) || t2 < top - 1e-9)) {
+      step = s2;
+      top = t2;
+      if (top / vmax < 1.12) break;  // 已经贴得很紧，不用再试
+    }
+  }
+  if (!(top > 0)) top = step;
+
+  var yOf = function (v) { return baseY - (v / top) * innerH; };
+  var decimals = Math.min(4, decimalsOf(step));
+
+  var svg = [];
+  svg.push('<svg class="linechart" viewBox="0 0 ' + CHART_W + ' ' + CHART_H + '" role="img" ' +
+    'aria-label="近两周每日用量柱状图">');
+
+  // 斜纹填充（有未补录断点）
+  svg.push('<defs><pattern id="hatch' + uid + '" width="6" height="6" patternTransform="rotate(45)" ' +
+    'patternUnits="userSpaceOnUse">' +
+    '<rect width="6" height="6" fill="' + color + '" opacity="0.18"/>' +
+    '<line x1="0" y1="0" x2="0" y2="6" stroke="' + color + '" stroke-width="2" opacity="0.55"/>' +
+    '</pattern></defs>');
+
+  // 横网格线 + 纵轴刻度
+  for (var g = 0; g <= top + 1e-9; g += step) {
+    var y = yOf(g);
+    svg.push('<line x1="' + CHART_PAD.l + '" y1="' + y.toFixed(1) + '" x2="' +
+      (CHART_W - CHART_PAD.r) + '" y2="' + y.toFixed(1) + '" stroke="#eef2f9" stroke-width="1"/>');
+    svg.push('<text x="' + (CHART_PAD.l - 8) + '" y="' + (y + 3.5).toFixed(1) +
+      '" text-anchor="end" class="axis-text">' + g.toFixed(decimals) + '</text>');
+  }
+
+  // 柱子
+  var n = days.length;
+  var slot = innerW / n;
+  var barW = Math.max(4, slot * 0.62);
+
+  days.forEach(function (d, i) {
+    var cx = CHART_PAD.l + slot * (i + 0.5);
+    var x0 = cx - barW / 2;
+    var hasJump = (d.pendingJumps || 0) > 0;
+    var hasData = (d.segments || 0) > 0;
+    var h = (d.usage / top) * innerH;
+
+    if (!hasData) {
+      // 没采到数据：底座一个小横线，区别于「用了 0」
+      svg.push('<line x1="' + x0.toFixed(1) + '" y1="' + (baseY - 1) + '" x2="' +
+        (x0 + barW).toFixed(1) + '" y2="' + (baseY - 1) + '" stroke="#dfe6f1" stroke-width="3"/>');
+    } else if (h > 0.4) {
+      if (hasJump) {
+        svg.push('<rect x="' + x0.toFixed(1) + '" y="' + (baseY - h).toFixed(1) + '" width="' +
+          barW.toFixed(1) + '" height="' + h.toFixed(1) + '" rx="2" fill="url(#hatch' + uid + ')" ' +
+          'stroke="' + color + '" stroke-width="1"/>');
+      } else {
+        svg.push('<rect x="' + x0.toFixed(1) + '" y="' + (baseY - h).toFixed(1) + '" width="' +
+          barW.toFixed(1) + '" height="' + h.toFixed(1) + '" rx="2" fill="' + color + '" opacity="0.85"/>');
       }
-      byDate[date].cells[m.key] = d;
-      byDate[date].pending += d.pendingJumps || 0;
-      byDate[date].recovered += d.recoveredJumps || 0;
-    });
+    } else if (d.usage > 0) {
+      // 极小值也保留可见性
+      svg.push('<rect x="' + x0.toFixed(1) + '" y="' + (baseY - 2).toFixed(1) + '" width="' +
+        barW.toFixed(1) + '" height="2" rx="1" fill="' + color + '"/>');
+    }
+
+    // 数值标签：柱子够高才写，避免糊在一起
+    if (hasData && h > 22) {
+      svg.push('<text x="' + cx.toFixed(1) + '" y="' + (baseY - h - 4).toFixed(1) +
+        '" text-anchor="middle" class="bar-val">' + fmtNum(d.usage, digits) +
+        (hasJump ? '*' : '') + '</text>');
+    }
   });
 
-  if (!order.length) {
+  // 横轴日期：每 3 根标一次，并保证最后一根（今天）有标签；
+  // 若"今天"和前一个标签只差 1 格，就把前一个去掉，否则两个标签会挤在一起。
+  var labelIdx = [];
+  for (var li = 0; li < n; li += 3) labelIdx.push(li);
+  if (labelIdx[labelIdx.length - 1] !== n - 1) {
+    if (labelIdx[labelIdx.length - 1] === n - 2) labelIdx.pop();
+    labelIdx.push(n - 1);
+  }
+  labelIdx.forEach(function (i) {
+    var mmdd = (days[i].date || '').slice(5);
+    var cx = CHART_PAD.l + slot * (i + 0.5);
+    svg.push('<text x="' + cx.toFixed(1) + '" y="' + (CHART_H - CHART_PAD.b + 16) +
+      '" text-anchor="middle" class="axis-text">' + escapeHtml(mmdd) + '</text>');
+  });
+
+  svg.push('<line x1="' + CHART_PAD.l + '" y1="' + baseY + '" x2="' + (CHART_W - CHART_PAD.r) +
+    '" y2="' + baseY + '" stroke="#dbe3f0" stroke-width="1"/>');
+  svg.push('</svg>');
+  return svg.join('');
+}
+
+function renderDailyCard(m) {
+  var days = m.daily || [];
+  var digits = m.kind === 'water' ? 3 : 2;
+  var unit = m.qtyUnit || '';
+  var color = m.kind === 'water' ? '#2f9bff' : '#f5a623';
+
+  var head = '<div class="usage-card-head">' +
+    '<div class="uc-title"><span class="uc-dot" style="background:' + color + '"></span>' +
+    escapeHtml(m.label) + '每日用量<span class="uc-unit">' + escapeHtml(unit) + '</span></div>' +
+    '</div>';
+
+  if (!days.length) {
+    return '<article class="card usage-card">' + head +
+      '<div class="spark-empty">还没有可统计的每日数据</div></article>';
+  }
+
+  var total = 0, pendingDays = 0, dataDays = 0;
+  days.forEach(function (d) {
+    total += d.usage || 0;
+    if ((d.pendingJumps || 0) > 0) pendingDays++;
+    if ((d.segments || 0) > 0) dataDays++;
+  });
+  var avg = dataDays ? total / dataDays : 0;
+
+  var stats = '<div class="usage-stats">' +
+    '<div class="stat"><div class="k">近' + days.length + '天合计' + (pendingDays ? ' *' : '') +
+      '</div><div class="v">' + fmtNum(total, digits) +
+      '<small>' + escapeHtml(unit) + '</small></div></div>' +
+    '<div class="stat"><div class="k">有数据天数</div><div class="v">' + dataDays +
+      '<small>天</small></div></div>' +
+    '<div class="stat"><div class="k">日均</div><div class="v">' + fmtNum(avg, digits) +
+      '<small>' + escapeHtml(unit) + '</small></div></div>' +
+    '</div>';
+
+  return '<article class="card usage-card">' + head +
+    '<div class="chart-wrap" data-uid="d_' + esc(m.key) + '">' +
+      buildDailyBarChart('d_' + m.key, m) + '</div>' + stats + '</article>';
+}
+
+function renderDaily() {
+  var section = $('dailySection');
+  var grid = $('dailyGrid');
+  if (!section || !grid) return;
+
+  var meters = ((state && state.meters) || []).filter(function (m) {
+    return m.daily && m.daily.length;
+  });
+  if (!meters.length) {
     section.hidden = true;
     return;
   }
   section.hidden = false;
-
-  order.sort(function (a, b) { return a < b ? 1 : (a > b ? -1 : 0); }); // 日期倒序
-
-  var html = order.map(function (date) {
-    var row = byDate[date];
-    var cells = meters.map(function (m) {
-      var d = row.cells[m.key];
-      if (!d) return '<td class="num">—</td>';
-      var digits = m.kind === 'water' ? 3 : 2;
-      var v = fmtNum(d.usage, digits) + '<small class="u">' + escapeHtml(m.qtyUnit || '') + '</small>';
-      if (d.pendingJumps) v += '<i class="partial" title="当天有未补录的充值断点，实际用量更大">*</i>';
-      return '<td class="num">' + v + '</td>';
-    }).join('');
-
-    var notes = [];
-    if (row.recovered) {
-      notes.push('<span class="dnote rec">含充值补录 ' + row.recovered + ' 次</span>');
-    }
-    if (row.pending) {
-      notes.push('<span class="dnote gap">有 ' + row.pending + ' 段未补录，偏小</span>');
-    }
-    if (!notes.length) notes.push('<span class="dnote none">—</span>');
-
-    return '<tr><td>' + escapeHtml(date) + '</td>' + cells +
-      '<td>' + notes.join('') + '</td></tr>';
-  }).join('');
-
-  tbody.innerHTML = html;
+  grid.innerHTML = meters.map(renderDailyCard).join('');
 }
 
 /* ------------------------------------------------------------- 渲染 */

@@ -173,7 +173,7 @@ public final class Summarizer {
             }
             s.put("usage", usage);
             s.put("jumps", jumps);
-            s.put("daily", buildDaily(dayUsage, dayJumps));
+            s.put("daily", buildDaily(dayUsage, dayJumps, dayFmt));
 
             /* ---- 日消耗：用「可测区间的用量速率」，不拿余额下降斜率外推 ----
              * 旧做法是「充值后余额降了多少 / 那段时间」，只要窗口有 15 分钟就会乘 24，
@@ -324,21 +324,22 @@ public final class Summarizer {
         }
     }
 
-    /** 每日聚合 → [{date, usage, hours, segments, pendingJumps, recoveredJumps}]，按日期倒序，最多 14 天 */
+    /** 每日聚合 → 连续 RETENTION_DAYS 天、按日期升序（柱状图从左到右就是时间顺序）
+     *  缺失的天要补 0 而不是跳过，否则柱子会被"挤到一起"，看不出哪天没采到。 */
     private static JSONArray buildDaily(java.util.LinkedHashMap<String, double[]> dayUsage,
-                                        java.util.LinkedHashMap<String, int[]> dayJumps)
+                                        java.util.LinkedHashMap<String, int[]> dayJumps,
+                                        java.text.SimpleDateFormat fmt)
             throws Exception {
-        java.util.TreeSet<String> dates =
-                new java.util.TreeSet<>(java.util.Collections.<String>reverseOrder());
-        dates.addAll(dayUsage.keySet());
-        dates.addAll(dayJumps.keySet());
+        java.util.Calendar cal = java.util.Calendar.getInstance();
+        cal.set(java.util.Calendar.HOUR_OF_DAY, 0);
+        cal.set(java.util.Calendar.MINUTE, 0);
+        cal.set(java.util.Calendar.SECOND, 0);
+        cal.set(java.util.Calendar.MILLISECOND, 0);
+        cal.add(java.util.Calendar.DAY_OF_MONTH, -(Config.RETENTION_DAYS - 1));
 
         JSONArray arr = new JSONArray();
-        int n = 0;
-        for (String d : dates) {
-            if (n++ >= 14) {
-                break;
-            }
+        for (int i = 0; i < Config.RETENTION_DAYS; i++) {
+            String d = fmt.format(cal.getTime());
             double[] u = dayUsage.get(d);
             int[] j = dayJumps.get(d);
             JSONObject o = new JSONObject();
@@ -349,6 +350,7 @@ public final class Summarizer {
             o.put("pendingJumps", j == null ? 0 : j[0]);
             o.put("recoveredJumps", j == null ? 0 : j[1]);
             arr.put(o);
+            cal.add(java.util.Calendar.DAY_OF_MONTH, 1);
         }
         return arr;
     }

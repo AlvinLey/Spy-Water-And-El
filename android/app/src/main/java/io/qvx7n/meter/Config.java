@@ -19,6 +19,9 @@ public final class Config {
     public static final int REQUEST_TIMEOUT_MS = 20000;
     public static final int HISTORY_LIMIT = 3000;
 
+    /** 历史保留天数：只留近两周。每日用量柱状图也只展示这个范围。 */
+    public static final int RETENTION_DAYS = 14;
+
     /** 生效计划的骨架：workdays + workday/offday 两份规则 */
     public static JSONObject defaultSchedule() {
         try {

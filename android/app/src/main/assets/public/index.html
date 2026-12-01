@@ -40,21 +40,12 @@
     <div class="grid" id="usageGrid"></div>
   </section>
 
-  <section class="daily" id="dailySection" hidden>
-    <h2>每日用量</h2>
-    <div class="table-wrap">
-      <table id="dailyTable">
-        <thead>
-          <tr>
-            <th>日期</th>
-            <th class="num">电费</th>
-            <th class="num">水费</th>
-            <th>备注</th>
-          </tr>
-        </thead>
-        <tbody></tbody>
-      </table>
+  <section class="usage" id="dailySection" hidden>
+    <div class="usage-head">
+      <h2>近两周每日用量</h2>
+      <span class="usage-note">每天一根柱；带斜纹的柱表示那天有未补录的充值断点，实际用量更大；空柱为 0 或没有可测数据</span>
     </div>
+    <div class="grid" id="dailyGrid"></div>
   </section>
 
   <section class="history">

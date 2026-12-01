@@ -248,9 +248,14 @@ main {
   color: var(--ink);
 }
 
-/* ---------------- 每日用量 ---------------- */
-.daily { margin-top: 28px; }
-.daily[hidden] { display: none; }
+/* ---------------- 每日用量（柱状图） ---------------- */
+
+/* 柱状图的数值标签 */
+.bar-val {
+  font-size: 10.5px;
+  font-weight: 600;
+  fill: var(--ink-2);
+}
 
 /* 日消耗里表示「偏小」的星号 */
 .stat .v .partial {
@@ -259,19 +264,6 @@ main {
   color: #e8833a;
   margin-left: 2px;
 }
-
-/* 表格里的备注标签 */
-.dnote {
-  font-size: 11.5px;
-  font-weight: 600;
-  padding: 1px 7px;
-  border-radius: 999px;
-  margin-right: 6px;
-  white-space: nowrap;
-}
-.dnote.rec { color: #1f6f43; background: #ecf8f1; border: 1px solid #cfeadd; }
-.dnote.gap { color: #8f5a1e; background: #fdf4e9; border: 1px solid #f6e2c8; }
-.dnote.none { color: var(--ink-3); font-weight: 400; background: none; border: none; }
 
 .table-wrap {
   background: var(--card);

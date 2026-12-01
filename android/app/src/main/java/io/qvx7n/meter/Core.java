@@ -317,6 +317,12 @@ public final class Core {
                     continue;
                 }
                 list.put(reading);
+                // 保留策略：只留近两周。先按时间砍，再按条数兜底（防止有人在几小时内刷出巨量数据）。
+                long keepFrom = System.currentTimeMillis()
+                        - Config.RETENTION_DAYS * 24L * 3600 * 1000;
+                while (list.length() > 0 && list.getJSONObject(0).optLong("ts", 0) < keepFrom) {
+                    list.remove(0);
+                }
                 while (list.length() > Config.HISTORY_LIMIT) {
                     list.remove(0);
                 }
