@@ -2,9 +2,37 @@ plugins {
     id 'com.android.application'
 }
 
+// 每次 CI 构建都递增 versionCode（GitHub 的 run number 单调递增）。
+// 本机手工构建时回退成 1 —— 只要不减小，覆盖安装就允许。
+def ciRun = System.getenv('GITHUB_RUN_NUMBER')
+def autoVersionCode = (ciRun != null && ciRun ==~ /\d+/) ? ciRun.toInteger() : 1
+
 android {
     namespace 'io.qvx7n.meter'
     compileSdk 34
+
+    /**
+     * 固定签名 —— 这是「每次改完代码直接覆盖安装、历史数据不丢」的关键。
+     *
+     * 默认的 debug 签名用的是 $HOME/.android/debug.keystore，而 GitHub Actions
+     * 每个 job 都是全新 VM，会随机生成一份新密钥；签名一变，新 apk 就装不到旧 apk 上
+     * （INSTALL_FAILED_UPDATE_INCOMPATIBLE），只能卸载重装，而卸载会清掉应用数据。
+     *
+     * 把 keystore 随仓库固定下来，debug / release 都用它签，
+     * 于是每次产物签名一致，可以直接覆盖升级，files/data/*.json 原样保留。
+     *
+     * 注意：这个 keystore 在仓库里（私有仓库前提下接受）。谁拿到它就能签出
+     * 你的手机愿意接受的更新包，所以仓库务必保持私有；要更严就改成从
+     * GitHub Secrets 注入（见 BUILD.md）。
+     */
+    signingConfigs {
+        spywe {
+            storeFile file('spywe.keystore')
+            storePassword 'spywe2026'
+            keyAlias 'spywe'
+            keyPassword 'spywe2026'
+        }
+    }
 
     defaultConfig {
         applicationId 'io.qvx7n.meter'
@@ -12,16 +40,18 @@ android {
         // 不需要开 core library desugaring。
         minSdk 26
         targetSdk 34
-        versionCode 1
-        versionName '1.0'
+        versionCode autoVersionCode
+        versionName '1.' + autoVersionCode
     }
 
     buildTypes {
         debug {
-            // 侧载安装用 debug apk 最省事：自带 debug 签名，不需要 keystore
+            // 用固定签名，不再是随机 debug key —— 否则无法覆盖安装
+            signingConfig signingConfigs.spywe
             debuggable true
         }
         release {
+            signingConfig signingConfigs.spywe
             minifyEnabled false
         }
     }

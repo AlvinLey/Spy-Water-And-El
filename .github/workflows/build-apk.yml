@@ -34,6 +34,18 @@ jobs:
         working-directory: android
         run: gradle assembleDebug --no-daemon --stacktrace
 
+      - name: Show signing certificate fingerprint
+        run: |
+          APKSIGNER=$(ls "$ANDROID_HOME"/build-tools/*/apksigner 2>/dev/null | sort -V | tail -1)
+          APK=$(ls android/app/build/outputs/apk/debug/*.apk 2>/dev/null | head -1)
+          if [ -n "$APKSIGNER" ] && [ -f "$APK" ]; then
+            echo "APK: $APK"
+            "$APKSIGNER" verify --print-certs "$APK" | grep -iE "SHA-256|DN:" || true
+            echo "如果这个 SHA-256 每次都一样，就能直接覆盖安装、历史数据不丢。"
+          else
+            echo "skip: apksigner or apk not found"
+          fi
+
       - name: Upload APK
         uses: actions/upload-artifact@v4
         with:

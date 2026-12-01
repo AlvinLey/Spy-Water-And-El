@@ -112,6 +112,73 @@ GitHub 网页也能上传，全程不碰命令行：
 下载 artifact 的 zip，解压出 `app-debug.apk`，传到手机点安装。
 需要允许「安装未知来源应用」。
 
+**装过一次之后，以后每次拿到新 apk 都是「直接覆盖安装」，不用卸载，历史数据全在。**
+
+## 为什么能直接覆盖（签名已固定）
+
+Android 判断"能不能覆盖安装"只看两件事：**包名相同** + **签名相同**。
+
+- 包名 `io.qvx7n.meter` 固定不变 ✅
+- 签名：默认的 debug 签名用的是 `$HOME/.android/debug.keystore`，而 GitHub Actions
+  **每个 job 都是全新 VM，会随机生成一份新密钥**。签名一变，新包就装不上去
+  （`INSTALL_FAILED_UPDATE_INCOMPATIBLE`），只能卸载重装，而**卸载会清掉应用数据**。
+
+所以项目里固化了一把签名密钥 `android/app/spywe.keystore`（别名 `spywe`，口令 `spywe2026`），
+debug / release 都用它签：
+
+```gradle
+signingConfigs {
+    spywe {
+        storeFile file('spywe.keystore')
+        storePassword 'spywe2026'
+        keyAlias 'spywe'
+        keyPassword 'spywe2026'
+    }
+}
+buildTypes {
+    debug   { signingConfig signingConfigs.spywe }
+    release { signingConfig signingConfigs.spywe }
+}
+```
+
+证书指纹（应始终是这个）：
+
+```
+SHA256: 06:38:6D:DD:68:4A:8F:F8:A9:85:BA:7E:64:34:92:DF:7D:54:8F:93:BC:CB:94:CE:65:1A:C9:C2:CA:BC:49:1B
+```
+
+CI 每次构建都会把 APK 的实际签名指纹打印在日志里（`Show signing certificate fingerprint`），
+可以对着看是否一致。
+
+> **⚠️ 一次性注意**：你现在手机上装的那个包，是用「随机 debug key」签的，和这把新密钥不同，
+> 所以**这一次**必须先卸载再装（那个版本还没有抓取功能，data 目录是空的，不会丢东西）。
+> 从这之后所有版本都能直接覆盖。
+
+> **安全提醒**：keystore 在仓库里，等于谁拿到仓库就能签出你手机愿意接受的更新包。
+> 所以仓库必须保持**私有**。要更严格可以把 keystore 从仓库移除、改存 GitHub Secrets
+> （base64 存 secret，workflow 里解码成文件，口令也读 secret）。需要的话我改。
+
+## 数据存在哪、什么情况下会丢
+
+数据写在 `Context.getFilesDir()/data/`：
+
+```
+/data/data/io.qvx7n.meter/files/data/readings.json    历史读数
+/data/data/io.qvx7n.meter/files/data/settings.json    自动查询开关
+/data/data/io.qvx7n.meter/files/data/schedule.json    手工改过的时刻表（改过才有）
+/data/data/io.qvx7n.meter/files/data/recharges.json   补录的充值记录
+```
+
+| 操作 | 数据 |
+|---|---|
+| 覆盖安装新 apk（签名一致） | **保留** ✅ |
+| 手动「清除数据」/ 卸载 | 删除 ❌ |
+| 改 `applicationId` | 等于换了个 App，数据不跟过来 ❌ |
+| 换手机 / 恢复出厂 | 删除（`allowBackup=false`，不做系统备份） |
+
+所以：**永远不要改 `applicationId`**。`versionCode` 由 CI 的 run number 自动递增，
+不会出现"版本号回退导致装不上"。
+
 ### 如果构建失败
 
 把 Actions 里失败那一步的日志（红色那几行）贴给我，我改。
