@@ -495,7 +495,21 @@ function renderCard(m) {
                : '<div class="err">尚未采集到数据，开启“自动查询”或点“立即刷新”</div>');
   } else {
     var dayCost = m.costPerHour != null ? m.costPerHour * 24 : null;
+    var perDayQty = m.qtyPerHour != null ? m.qtyPerHour * 24 : null;
+    var qtyDigits = m.kind === 'water' ? 3 : 2;
     var days = fmtDays(m.daysLeft);
+
+    // 日消耗优先用「用量」口径（kWh / m³），与上面「今日累计」同源，不再一个用钱一个用量；
+    // 数据不足以算用量速率时，退回旧的按金额口径（PC 端仍走这条）。
+    var dayCell;
+    if (perDayQty != null) {
+      dayCell = fmtNum(perDayQty, qtyDigits) + '<small>' + escapeHtml(m.qtyUnit || '') + '</small>' +
+        (m.ratePartial ? '<i class="partial" title="窗口内有未补录的充值断点，实际用量会更大">*</i>' : '');
+    } else if (dayCost != null) {
+      dayCell = fmtNum(dayCost, 2) + '<small>元</small>';
+    } else {
+      dayCell = '—';
+    }
 
     body =
       '<div class="amount ' + (statusClass === 'ok' ? '' : statusClass) + '">' +
@@ -510,8 +524,7 @@ function renderCard(m) {
           '<div class="v">' + fmtNum(m.unitPrice, 2) +
           '<small>' + escapeHtml(m.priceUnit || '') + '</small></div></div>' +
         '<div class="stat"><div class="k">日消耗</div>' +
-          '<div class="v">' + (dayCost != null ? fmtNum(dayCost, 2) + '<small>元</small>' : '—') +
-          '</div></div>' +
+          '<div class="v">' + dayCell + '</div></div>' +
         '<div class="stat"><div class="k">预计可用</div>' +
           '<div class="v">' + (days != null ? days + '<small>天</small>' : '采集中') + '</div></div>' +
       '</div>' +
@@ -647,11 +660,77 @@ function slotsOfKind(kind) {
   return list.map(function (x) { return x.min; });
 }
 
+/* --------------------------------------------------------- 每日用量表 */
+
+/**
+ * 把两块表的 daily 按日期合并成一张表。
+ * 只统计「可测区间」的用量：充值的当天如果补录了，反推出的用量已计入；
+ * 没补录的那一段测不出来，只能标注，不能让数字看起来像"那天用得少"。
+ */
+function renderDaily() {
+  var section = $('dailySection');
+  var tbody = document.querySelector('#dailyTable tbody');
+  if (!section || !tbody) return;
+
+  var meters = (state && state.meters) || [];
+  var byDate = {};   // date -> { cells: {key: row}, }
+  var order = [];
+
+  meters.forEach(function (m) {
+    (m.daily || []).forEach(function (d) {
+      var date = d.date;
+      if (!date) return;
+      if (!byDate[date]) {
+        byDate[date] = { date: date, cells: {}, pending: 0, recovered: 0 };
+        order.push(date);
+      }
+      byDate[date].cells[m.key] = d;
+      byDate[date].pending += d.pendingJumps || 0;
+      byDate[date].recovered += d.recoveredJumps || 0;
+    });
+  });
+
+  if (!order.length) {
+    section.hidden = true;
+    return;
+  }
+  section.hidden = false;
+
+  order.sort(function (a, b) { return a < b ? 1 : (a > b ? -1 : 0); }); // 日期倒序
+
+  var html = order.map(function (date) {
+    var row = byDate[date];
+    var cells = meters.map(function (m) {
+      var d = row.cells[m.key];
+      if (!d) return '<td class="num">—</td>';
+      var digits = m.kind === 'water' ? 3 : 2;
+      var v = fmtNum(d.usage, digits) + '<small class="u">' + escapeHtml(m.qtyUnit || '') + '</small>';
+      if (d.pendingJumps) v += '<i class="partial" title="当天有未补录的充值断点，实际用量更大">*</i>';
+      return '<td class="num">' + v + '</td>';
+    }).join('');
+
+    var notes = [];
+    if (row.recovered) {
+      notes.push('<span class="dnote rec">含充值补录 ' + row.recovered + ' 次</span>');
+    }
+    if (row.pending) {
+      notes.push('<span class="dnote gap">有 ' + row.pending + ' 段未补录，偏小</span>');
+    }
+    if (!notes.length) notes.push('<span class="dnote none">—</span>');
+
+    return '<tr><td>' + escapeHtml(date) + '</td>' + cells +
+      '<td>' + notes.join('') + '</td></tr>';
+  }).join('');
+
+  tbody.innerHTML = html;
+}
+
 /* ------------------------------------------------------------- 渲染 */
 
 function renderUsage() {
   if (!state) return;
   $('usageGrid').innerHTML = state.meters.map(renderUsageCard).join('');
+  renderDaily();
 }
 
 function render() {

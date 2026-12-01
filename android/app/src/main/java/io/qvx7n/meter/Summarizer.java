@@ -93,6 +93,12 @@ public final class Summarizer {
             JSONArray jumps = new JSONArray();
             boolean pendingBreak = false;
 
+            // 按本地日期聚合，供「每日用量」表和日消耗使用
+            java.text.SimpleDateFormat dayFmt =
+                    new java.text.SimpleDateFormat("yyyy-MM-dd", java.util.Locale.getDefault());
+            java.util.LinkedHashMap<String, double[]> dayUsage = new java.util.LinkedHashMap<>();
+            java.util.LinkedHashMap<String, int[]> dayJumps = new java.util.LinkedHashMap<>();
+
             for (int i = 1; i < trend.length(); i++) {
                 JSONObject a = trend.getJSONObject(i - 1);
                 JSONObject b = trend.getJSONObject(i);
@@ -144,6 +150,8 @@ public final class Summarizer {
                                 jump.put("recoveredUsage", consumed);
                                 JSONObject u = usagePoint(a, b, consumed, hours, pendingBreak, true, yuan);
                                 usage.put(u);
+                                accumulateDay(dayUsage, dayFmt, b.getLong("ts"), consumed, hours);
+                                bumpJump(dayJumps, dayFmt, b.getLong("ts"), false);
                                 pendingBreak = false;
                                 recorded = true;
                             }
@@ -151,6 +159,8 @@ public final class Summarizer {
                     }
                     jumps.put(jump);
                     if (!recorded) {
+                        // 未补录的断点：那一段没有可测用量，表格里必须标注「偏小」
+                        bumpJump(dayJumps, dayFmt, b.getLong("ts"), true);
                         pendingBreak = true;
                     }
                     continue;
@@ -158,35 +168,85 @@ public final class Summarizer {
 
                 JSONObject u = usagePoint(a, b, round4(delta), hours, pendingBreak, false, Double.NaN);
                 usage.put(u);
+                accumulateDay(dayUsage, dayFmt, b.getLong("ts"), round4(delta), hours);
                 pendingBreak = false;
             }
             s.put("usage", usage);
             s.put("jumps", jumps);
+            s.put("daily", buildDaily(dayUsage, dayJumps));
 
-            /* ---- 当前连续下降段 ---- */
-            int baseIdx = trend.length() - 1;
-            for (int i = trend.length() - 2; i >= 0; i--) {
-                JSONObject cur = trend.getJSONObject(i);
-                JSONObject later = trend.getJSONObject(i + 1);
-                if (!cur.isNull("qty") && !later.isNull("qty")
-                        && later.getDouble("qty") > cur.getDouble("qty")) {
-                    break; // 中间发生过充值
+            /* ---- 日消耗：用「可测区间的用量速率」，不拿余额下降斜率外推 ----
+             * 旧做法是「充值后余额降了多少 / 那段时间」，只要窗口有 15 分钟就会乘 24，
+             * 充值后窗口很短，数字乱跳；余额跳变扣费时又长时间没有值。
+             * 而且它算的是钱，和面板上「今日累计 0.00 kWh」是两种口径，同时出现会自相矛盾。
+             * 现在改成：近 24 小时所有可测区间的 用量之和 / 覆盖小时之和。
+             */
+            long cutoff = now - 24L * 3600 * 1000;
+            double sumUsage = 0;
+            double sumHours = 0;
+            int segCount = 0;
+            for (int i = 0; i < usage.length(); i++) {
+                JSONObject u = usage.optJSONObject(i);
+                if (u == null || u.optLong("ts", 0) < cutoff) {
+                    continue;
                 }
-                if (now - cur.getLong("ts") > 24L * 3600 * 1000) {
+                sumUsage += u.optDouble("usage", 0);
+                sumHours += u.optDouble("hours", 0);
+                segCount++;
+            }
+            Double qtyPerHour = null;
+            // 至少 2 段、累计覆盖 ≥1 小时才给速率；样本太少时的数没有参考价值
+            if (segCount >= 2 && sumHours >= 1.0) {
+                qtyPerHour = round4(sumUsage / sumHours);
+                s.put("qtyPerHour", qtyPerHour);
+            }
+
+            // 窗口内若有未补录断点，速率和日消耗都会偏小，前端要标出来
+            boolean ratePartial = false;
+            for (int i = 0; i < jumps.length(); i++) {
+                JSONObject jp = jumps.optJSONObject(i);
+                if (jp != null && "pending".equals(jp.optString("status", ""))
+                        && jp.optLong("ts", 0) >= cutoff) {
+                    ratePartial = true;
                     break;
                 }
-                baseIdx = i;
             }
-            JSONObject base = trend.getJSONObject(baseIdx);
-            s.put("stretchHours", round2((now - base.getLong("ts")) / 3600000.0));
+            s.put("ratePartial", ratePartial);
 
-            if (baseIdx != trend.length() - 1 && now - base.getLong("ts") >= 15 * 60 * 1000L) {
-                double hrs = (now - base.getLong("ts")) / 3600000.0;
-                double drop = base.getDouble("amount") - latest.getDouble("amount");
-                if (drop > 0 && hrs > 0) {
-                    s.put("costPerHour", drop / hrs);
-                    double daily = (drop / hrs) * 24;
-                    s.put("daysLeft", daily > 0 ? latest.getDouble("amount") / daily : JSONObject.NULL);
+            if (qtyPerHour != null && price != null && price > 0) {
+                double moneyPerHour = qtyPerHour * price;
+                s.put("costPerHour", moneyPerHour);
+                if (moneyPerHour > 0) {
+                    s.put("daysLeft", latest.getDouble("amount") / (moneyPerHour * 24));
+                }
+            } else {
+                /* ---- 兜底：用量速率算不出来（数据太少）时，才退回余额下降斜率 ----
+                 * 窗口门槛从 15 分钟抬到 60 分钟：15 分钟外推到一天噪声太大。
+                 */
+                int baseIdx = trend.length() - 1;
+                for (int i = trend.length() - 2; i >= 0; i--) {
+                    JSONObject cur = trend.getJSONObject(i);
+                    JSONObject later = trend.getJSONObject(i + 1);
+                    if (!cur.isNull("qty") && !later.isNull("qty")
+                            && later.getDouble("qty") > cur.getDouble("qty")) {
+                        break; // 中间发生过充值
+                    }
+                    if (now - cur.getLong("ts") > 24L * 3600 * 1000) {
+                        break;
+                    }
+                    baseIdx = i;
+                }
+                JSONObject base = trend.getJSONObject(baseIdx);
+                s.put("stretchHours", round2((now - base.getLong("ts")) / 3600000.0));
+
+                if (baseIdx != trend.length() - 1 && now - base.getLong("ts") >= 60 * 60 * 1000L) {
+                    double hrs = (now - base.getLong("ts")) / 3600000.0;
+                    double drop = base.getDouble("amount") - latest.getDouble("amount");
+                    if (drop > 0 && hrs > 0) {
+                        s.put("costPerHour", drop / hrs);
+                        double daily = (drop / hrs) * 24;
+                        s.put("daysLeft", daily > 0 ? latest.getDouble("amount") / daily : JSONObject.NULL);
+                    }
                 }
             }
 
@@ -232,6 +292,65 @@ public final class Summarizer {
             u.put("rechargeYuan", rechargeYuan);
         }
         return u;
+    }
+
+    private static void accumulateDay(java.util.LinkedHashMap<String, double[]> map,
+                                      java.text.SimpleDateFormat fmt, long ts,
+                                      double usage, double hours) {
+        String day = fmt.format(new java.util.Date(ts));
+        double[] acc = map.get(day);
+        if (acc == null) {
+            acc = new double[]{0, 0, 0};
+            map.put(day, acc);
+        }
+        acc[0] += usage;
+        acc[1] += hours;
+        acc[2] += 1;
+    }
+
+    /** pending=true 未补录（该段用量测不到）；false 表示已补录并成功反推 */
+    private static void bumpJump(java.util.LinkedHashMap<String, int[]> map,
+                                 java.text.SimpleDateFormat fmt, long ts, boolean pending) {
+        String day = fmt.format(new java.util.Date(ts));
+        int[] acc = map.get(day);
+        if (acc == null) {
+            acc = new int[]{0, 0};
+            map.put(day, acc);
+        }
+        if (pending) {
+            acc[0]++;
+        } else {
+            acc[1]++;
+        }
+    }
+
+    /** 每日聚合 → [{date, usage, hours, segments, pendingJumps, recoveredJumps}]，按日期倒序，最多 14 天 */
+    private static JSONArray buildDaily(java.util.LinkedHashMap<String, double[]> dayUsage,
+                                        java.util.LinkedHashMap<String, int[]> dayJumps)
+            throws Exception {
+        java.util.TreeSet<String> dates =
+                new java.util.TreeSet<>(java.util.Collections.<String>reverseOrder());
+        dates.addAll(dayUsage.keySet());
+        dates.addAll(dayJumps.keySet());
+
+        JSONArray arr = new JSONArray();
+        int n = 0;
+        for (String d : dates) {
+            if (n++ >= 14) {
+                break;
+            }
+            double[] u = dayUsage.get(d);
+            int[] j = dayJumps.get(d);
+            JSONObject o = new JSONObject();
+            o.put("date", d);
+            o.put("usage", u == null ? 0.0 : round4(u[0]));
+            o.put("hours", u == null ? 0.0 : round2(u[1]));
+            o.put("segments", u == null ? 0 : (int) u[2]);
+            o.put("pendingJumps", j == null ? 0 : j[0]);
+            o.put("recoveredJumps", j == null ? 0 : j[1]);
+            arr.put(o);
+        }
+        return arr;
     }
 
     private static double round2(double v) {
