@@ -68,19 +68,28 @@ public final class Config {
     public static JSONArray meters() {
         try {
             JSONArray a = new JSONArray();
+            // 提醒档位按用户的定义：
+            //   电费看「剩余电量」，10 / 5 / 3 / 1 度
+            //   水费看「剩余金额」，10 / 5 / 3 / 1 元
             a.put(meter("power", "电费", "electricity",
                     "http://www.wap.cnyiot.com/nat/nat.aspx?id=CzyPCoIUDGHGfzcBFU29VA%3D%3D&by=ali",
-                    "qr-power.jpg"));
+                    "qr-power.jpg", "qty", "度", new double[]{10, 5, 3, 1}));
             a.put(meter("water", "水费", "water",
                     "http://www.wap.cnyiot.com/nat/nat.aspx?id=JRNop%2F9PW94pjZPniuaq8g%3D%3D&by=ali",
-                    "qr-water.jpg"));
+                    "qr-water.jpg", "amount", "元", new double[]{10, 5, 3, 1}));
             return a;
         } catch (Exception e) {
             throw new RuntimeException(e);
         }
     }
 
-    private static JSONObject meter(String key, String label, String kind, String url, String qr)
+    /**
+     * @param alertMetric 提醒依据：qty = 剩余量，amount = 剩余金额
+     * @param alertUnit   提醒里显示的单位（度 / 元）
+     * @param alertLevels 提醒档位，从高到低；跌破某一档时提醒一次
+     */
+    private static JSONObject meter(String key, String label, String kind, String url, String qr,
+                                    String alertMetric, String alertUnit, double[] alertLevels)
             throws Exception {
         JSONObject m = new JSONObject();
         m.put("key", key);
@@ -91,6 +100,13 @@ public final class Config {
         m.put("url", url);
         m.put("warnAmount", 30);
         m.put("dangerAmount", 10);
+        m.put("alertMetric", alertMetric);
+        m.put("alertUnit", alertUnit);
+        JSONArray lv = new JSONArray();
+        for (int i = 0; i < alertLevels.length; i++) {
+            lv.put(alertLevels[i]);
+        }
+        m.put("alertLevels", lv);
         return m;
     }
 

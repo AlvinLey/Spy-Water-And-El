@@ -38,6 +38,8 @@ public final class Core {
     final JSONObject recharges = new JSONObject();  // records: { "key|ts": {...} }
     boolean autoEnabled = false;
     final JSONObject overrides = new JSONObject();  // { workday: [..]|null, offday: [..]|null }
+    /** 每块表「已经提醒到哪一档」：{ power: 5, water: 10 }；充值回升后清空，允许重新逐档提醒 */
+    final JSONObject alertState = new JSONObject();
     long lastSlotTs = System.currentTimeMillis();
     volatile boolean refreshing = false;
     Long nextRunAt = null;
@@ -105,6 +107,17 @@ public final class Core {
                 if (names != null) {
                     for (int i = 0; i < names.length(); i++) {
                         recharges.put(names.getString(i), recs.get(names.getString(i)));
+                    }
+                }
+            }
+
+            // 提醒档位状态：重启后不能重新从最高档炸一遍
+            JSONObject as = store.readJson("alertState.json");
+            if (as != null) {
+                JSONArray an = as.names();
+                if (an != null) {
+                    for (int i = 0; i < an.length(); i++) {
+                        alertState.put(an.getString(i), as.get(an.getString(i)));
                     }
                 }
             }
@@ -378,30 +391,67 @@ public final class Core {
         return String.valueOf(a).equals(String.valueOf(b));
     }
 
-    /** 余额进入 danger 档时通知一次（同档位不重复轰炸） */
-    private final java.util.Set<String> alerted = new java.util.HashSet<>();
-
+    /**
+     * 多档位充值提醒。
+     *
+     * 规则：电费看剩余电量（10/5/3/1 度），水费看剩余金额（10/5/3/1 元）。
+     * 「跌破一档」= 当前值 ≤ 该档，且取所有满足条件里**最小的那一档**（即最深的一档）。
+     * 这样即使一次采集就从 12 掉到 0.5，也只提醒一次「≤1」，不会 10/5/3/1 连炸四条。
+     * 已经提醒过的档位记在 alertState 里并落盘，重启不会重炸。
+     * 充值后数值回到最高档之上，记录清空 → 下次正常逐档提醒。
+     */
     private void checkBalanceAlerts() {
         try {
             JSONArray meters = Config.meters();
+            boolean changed = false;
             for (int i = 0; i < meters.length(); i++) {
                 JSONObject m = meters.getJSONObject(i);
                 JSONObject sum = summarizeOne(m);
-                String key = m.getString("key");
-                String status = sum.optString("status", "unknown");
-                if ("danger".equals(status)) {
-                    if (!alerted.contains(key)) {
-                        alerted.add(key);
-                        double amount = sum.optJSONObject("latest") == null ? 0
-                                : sum.optJSONObject("latest").optDouble("amount", 0);
-                        if (alertSink != null) {
-                            alertSink.onAlert(sum.getString("label") + "余额告急",
-                                    "剩余 " + round2(amount) + " 元，建议尽快充值");
-                        }
-                    }
-                } else if ("ok".equals(status) || "warn".equals(status)) {
-                    alerted.remove(key); // 恢复后允许再次告警
+                JSONObject latest = sum.optJSONObject("latest");
+                if (latest == null) {
+                    continue;   // 还没有读数，不判断
                 }
+                String key = m.getString("key");
+                boolean byQty = "qty".equals(m.optString("alertMetric", "amount"));
+                if (byQty && latest.isNull("qty")) {
+                    continue;
+                }
+                double value = byQty ? latest.optDouble("qty", 0) : latest.optDouble("amount", 0);
+
+                JSONArray levels = m.optJSONArray("alertLevels");
+                if (levels == null || levels.length() == 0) {
+                    continue;
+                }
+                double[] lv = new double[levels.length()];
+                for (int j = 0; j < levels.length(); j++) {
+                    lv[j] = levels.optDouble(j, 0);
+                }
+
+                // 判定规则在 AlertRule 里（纯函数，本机可测）
+                double crossed = AlertRule.crossed(lv, value);
+                double last = (alertState.has(key) && !alertState.isNull(key))
+                        ? alertState.optDouble(key, Double.NaN) : Double.NaN;
+
+                if (Double.isNaN(crossed)) {
+                    // 回到最高提醒线之上（充值 / 换表），清空记录以便下次重新逐档提醒
+                    if (!Double.isNaN(last)) {
+                        alertState.put(key, JSONObject.NULL);
+                        changed = true;
+                    }
+                    continue;
+                }
+
+                if (AlertRule.shouldAlert(crossed, last)) {
+                    alertState.put(key, crossed);
+                    changed = true;
+                    if (alertSink != null) {
+                        alertSink.onAlert(m.optString("label", key) + "需要充值",
+                                alertText(m, value, crossed, byQty));
+                    }
+                }
+            }
+            if (changed) {
+                store.writeJson("alertState.json", alertState);
             }
         } catch (Exception e) {
             Log.w(TAG, "告警检查失败: " + e.getMessage());
@@ -679,6 +729,22 @@ public final class Core {
         } else {
             main.post(r);
         }
+    }
+
+    /** 提醒文案：写清「现在剩多少 / 到了哪一档」，避免只发一个数字看不懂 */
+    private static String alertText(JSONObject m, double value, double level, boolean byQty) {
+        String unit = m.optString("alertUnit", byQty ? "" : "元");
+        String now = byQty ? fmt1(value) : round2Str(value);
+        return (byQty ? "剩余电量 " : "剩余余额 ") + now + unit
+                + "，已到 " + fmt1(level) + unit + " 提醒线，建议尽快充值";
+    }
+
+    private static String fmt1(double v) {
+        return String.valueOf(Math.round(v * 10) / 10.0);
+    }
+
+    private static String round2Str(double v) {
+        return String.valueOf(Math.round(v * 100) / 100.0);
     }
 
     public void setAlertSink(AlertSink sink) {
